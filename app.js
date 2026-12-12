@@ -39,7 +39,8 @@
     cargandoCatalogo: null,
     vistaDetalle: 'local',  // 'local' | 'color'
     colorDetalle: null,
-    detalle: null,          // { codigo, prod, filas, actualizado }
+    detalle: null,          // { codigo, prod, filas, actualizado, escaneo }
+    escaneo: null,          // { codigo, color, raw }: etiqueta recien escaneada, se aplica al abrir su detalle
   };
   var abortBusqueda = null;
   var abortDetalle = null;
@@ -341,6 +342,7 @@
       var v0 = (prod.variantes && prod.variantes[0]) || {};
       estado.detalle = { codigo: codigo, precio: prod.precio, descripcion: v0.descripcion || codigo, marca: v0.marca || '', rubro: v0.rubro || '', filas: filas, actualizado: actualizado };
       guardarVisto(codigo, estado.detalle.descripcion);
+      aplicarEscaneo(codigo, filas);
       renderDetalle();
     }).catch(function (err) {
       if (err.name === 'AbortError') return;
@@ -408,6 +410,22 @@
         : ['El stock de los locales se actualiza una vez por día, al cierre de caja.']),
     ]));
 
+    if (d.escaneo) {
+      var e = d.escaneo;
+      v.appendChild(el('div', { cls: 'aviso escaneo', attrs: { role: 'status' } }, [
+        el('span', { svg: SVG.check, style: { display: 'inline-flex' } }),
+        el('span', null, !e.nombreColor
+          ? ['Etiqueta escaneada: ', el('b', { text: e.raw })]
+          : e.exacta
+            ? (e.exacta.length
+              ? ['Etiqueta: ', el('b', { text: titulo(e.nombreColor) + ' · talle ' + e.talle }), '. Hay en ', el('b', { text: e.exacta.map(function (x) { return x.nombre.toLowerCase().replace(/(^|\s)\S/g, function (m) { return m.toUpperCase(); }) + ' (' + x.n + ')'; }).join(', ') }), '.']
+              : ['Etiqueta: ', el('b', { text: titulo(e.nombreColor) + ' · talle ' + e.talle }), '. De esa combinación no hay en los locales.'])
+            : (e.conStock
+              ? ['Etiqueta escaneada: color ', el('b', { text: titulo(e.nombreColor) }), '. Abajo, dónde hay de ese color.']
+              : ['Etiqueta escaneada: color ', el('b', { text: titulo(e.nombreColor) }), '. De ese color no hay stock en los locales; abajo, los otros colores.'])),
+      ]));
+    }
+
     if (!total) {
       v.appendChild(el('div', { cls: 'estado' }, [el('p', { text: 'Este producto no tiene stock en ninguno de los locales.' })]));
       return;
@@ -452,7 +470,7 @@
       v.appendChild(cont);
     } else {
       var coloresConStock = Array.from(new Set(conStock.map(function (x) { return x.nombreColor; })));
-      if (coloresConStock.length > 1 && !unicoTalle) {
+      if (coloresConStock.length > 1) {
         var cc = el('div', { cls: 'colorchips' });
         [null].concat(coloresConStock).forEach(function (c) {
           cc.appendChild(el('button', { cls: 'chip' + (estado.colorDetalle === c ? ' on' : ''), text: c ? titulo(c) : 'Todos', attrs: { type: 'button' },
@@ -468,7 +486,9 @@
       var tbody = el('tbody');
       var tot = {};
       filasMat.forEach(function (x) {
-        var tr = el('tr', null, [el('td', null, [el('span', { cls: 'c' }, [muestra(x.nombreColor), etiquetaVariante(x, unicoColor, unicoTalle)])])]);
+        var esc = d.escaneo;
+        var marcada = esc && esc.talle && esc.nombreColor === x.nombreColor && String(x.talle).trim().toUpperCase() === esc.talle;
+        var tr = el('tr', { cls: marcada ? 'marcada' : '' }, [el('td', null, [el('span', { cls: 'c' }, [muestra(x.nombreColor), etiquetaVariante(x, unicoColor, unicoTalle)])])]);
         estado.sucursales.forEach(function (s) {
           var n = x.por[s.centro] || 0;
           tot[s.centro] = (tot[s.centro] || 0) + n;
@@ -627,6 +647,229 @@
     programarBusqueda(true);
   }
 
+  // ── Escáner de etiquetas ─────────────────────────────────────────────────────
+  // Etiqueta de Croma (Sysneo), Code 93 de ancho fijo: PRODUCTO(5) + TALLE(3) + COLOR(2),
+  // relleno con espacios. Verificado 2026-12-12 con una etiqueta real: el codigo trae
+  // "03334S  02" = producto 03334, talle S, color 02 (NEGRO); el texto impreso abajo
+  // ("033348 02") muestra la S como un 8, no hay que confiar en el texto impreso.
+  // Si la lectura no tiene 10 caracteres se prueba por partes (producto de 5 y de 4
+  // caracteres, color = ultimos 2). Un EAN/UPC de fabrica (12-14 digitos) no es nuestro
+  // codigo: se avisa en vez de adivinar.
+  // Lectura: BarcodeDetector nativo si existe (Chrome Android); si no (Safari iPhone), el
+  // ponyfill MIT de vendor/ con ZXing en WebAssembly, servido desde esta misma app.
+  var FORMATOS = ['code_128', 'code_39', 'code_93', 'codabar', 'ean_13', 'ean_8', 'itf', 'upc_a', 'upc_e', 'qr_code'];
+  var scan = { stream: null, detector: null, detectorP: null, timer: null, ultimo: null, repeticiones: 0, ocupado: false, activo: false };
+
+  function cargarScript(src) {
+    return new Promise(function (ok, mal) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = ok;
+      s.onerror = function () { mal(new Error('No se pudo cargar ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function obtenerDetector() {
+    if (scan.detector) return Promise.resolve(scan.detector);
+    if (scan.detectorP) return scan.detectorP;
+    var nativo = (window.BarcodeDetector && typeof window.BarcodeDetector.getSupportedFormats === 'function')
+      ? window.BarcodeDetector.getSupportedFormats().then(function (fs) {
+          return fs.indexOf('code_128') >= 0 ? new window.BarcodeDetector({ formats: FORMATOS.filter(function (f) { return fs.indexOf(f) >= 0; }) }) : null;
+        }).catch(function () { return null; })
+      : Promise.resolve(null);
+    scan.detectorP = nativo.then(function (d) {
+      if (d) return d;
+      return cargarScript('vendor/barcode-detector-ponyfill-3.2.6.js?v=20261212').then(function () {
+        var api = window.BarcodeDetectionAPI;
+        var wasm = new URL('vendor/zxing_reader-3.1.9.wasm', location.href).href;
+        api.prepareZXingModule({ overrides: { locateFile: function (path, prefix) { return /\.wasm$/.test(path) ? wasm : prefix + path; } } });
+        return new api.BarcodeDetector({ formats: FORMATOS });
+      });
+    }).then(function (d) { scan.detector = d; return d; }, function (err) { scan.detectorP = null; throw err; });
+    return scan.detectorP;
+  }
+
+  function scanMensaje(texto, conReintento) {
+    $('scanEstado').textContent = texto;
+    $('scanAcciones').hidden = !conReintento;
+  }
+
+  function abrirEscaner() {
+    $('scan').hidden = false;
+    $('scan').classList.remove('leyendo');
+    document.body.classList.add('sheet-abierta');
+    scan.activo = true;
+    scan.ultimo = null;
+    scan.repeticiones = 0;
+    scanMensaje('Preparando la cámara…');
+    var detP = obtenerDetector();
+    detP.catch(function () {});
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      scanMensaje('La cámara solo funciona entrando por https://stock.croma-app.com.ar. Mientras, podés usar una foto.', false);
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then(function (stream) {
+        if (!scan.activo) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+        scan.stream = stream;
+        var v = $('scanVideo');
+        v.srcObject = stream;
+        return Promise.resolve(v.play()).catch(function () {}).then(function () { return detP; });
+      })
+      .then(function () {
+        if (scan.activo && scan.stream) { scanMensaje('Apuntá al código de barras de la etiqueta de Croma'); bucleEscaneo(); }
+      })
+      .catch(function (err) {
+        var n = err && err.name;
+        scanMensaje(n === 'NotAllowedError'
+          ? 'No hay permiso para usar la cámara. Habilitalo en la configuración del navegador, o usá una foto.'
+          : n === 'NotFoundError'
+            ? 'No encontramos una cámara en este dispositivo. Podés usar una foto.'
+            : 'No se pudo abrir la cámara. Probá de nuevo o usá una foto.', true);
+      });
+  }
+  function detenerCamara() {
+    clearTimeout(scan.timer);
+    if (scan.stream) scan.stream.getTracks().forEach(function (t) { t.stop(); });
+    scan.stream = null;
+    $('scanVideo').srcObject = null;
+  }
+  function cerrarEscaner() {
+    scan.activo = false;
+    detenerCamara();
+    $('scan').hidden = true;
+    document.body.classList.remove('sheet-abierta');
+  }
+
+  function elegirCodigo(codigos) {
+    var c = (codigos || []).filter(function (x) { return x && x.rawValue && x.rawValue.trim(); });
+    if (!c.length) return null;
+    c.sort(function (a, b) { return (b.format !== 'qr_code') - (a.format !== 'qr_code'); });
+    return c[0].rawValue;
+  }
+
+  // Lectura continua; se acepta un codigo cuando sale igual en 2 cuadros seguidos (evita lecturas falsas).
+  function bucleEscaneo() {
+    if (!scan.activo || !scan.stream) return;
+    var v = $('scanVideo');
+    if (scan.ocupado || v.readyState < 2 || !scan.detector) { scan.timer = setTimeout(bucleEscaneo, 150); return; }
+    scan.ocupado = true;
+    scan.detector.detect(v).then(function (codigos) {
+      scan.ocupado = false;
+      var raw = elegirCodigo(codigos);
+      if (raw) {
+        if (raw === scan.ultimo) scan.repeticiones++; else { scan.ultimo = raw; scan.repeticiones = 1; }
+        if (scan.repeticiones >= 2) { codigoLeido(raw); return; }
+      }
+      scan.timer = setTimeout(bucleEscaneo, 120);
+    }).catch(function () { scan.ocupado = false; scan.timer = setTimeout(bucleEscaneo, 300); });
+  }
+
+  function interpretarEtiqueta(raw) {
+    var s = String(raw || '').replace(/[\r\n\t]/g, '').toUpperCase();
+    var compacto = s.replace(/\s+/g, '');
+    if (/^\d{12,14}$/.test(compacto)) return { fabricante: true, compacto: compacto, candidatos: [], color: null };
+    var candidatos = [];
+    var talle = null, color = compacto.length >= 7 ? compacto.slice(-2) : null;
+    if (s.length === 10) { // formato fijo de la etiqueta de Croma
+      candidatos.push(s.slice(0, 5).trim());
+      talle = s.slice(5, 8).trim() || null;
+      color = s.slice(8, 10).trim() || null;
+    }
+    [s.trim().slice(0, 5).trim(), compacto.slice(0, 5), compacto.slice(0, 4)].forEach(function (c) {
+      if (c && c.length >= 4 && candidatos.indexOf(c) < 0) candidatos.push(c);
+    });
+    return { fabricante: false, compacto: compacto, candidatos: candidatos, talle: talle, color: color };
+  }
+
+  function procesarCodigo(raw) {
+    var it = interpretarEtiqueta(raw);
+    if (it.fabricante) {
+      return Promise.resolve({ ok: false, msg: 'El código ' + it.compacto + ' es del fabricante. Escaneá la etiqueta de Croma, la que tiene el precio.' });
+    }
+    var i = 0;
+    function probar() {
+      if (i >= it.candidatos.length) return { ok: false, msg: 'No encontramos un producto de Croma con el código ' + String(raw).trim() + '.' };
+      var c = it.candidatos[i++];
+      return pedir('/productos/' + encodeURIComponent(c)).then(function (p) {
+        if (!p.variantes || !p.variantes.length) return probar();
+        var norm = function (x) { return String(x || '').trim().toUpperCase(); };
+        var colorOk = it.color && p.variantes.some(function (v) { return norm(v.color) === it.color; });
+        var talleOk = it.talle && p.variantes.some(function (v) { return norm(v.talle) === it.talle; });
+        return { ok: true, codigo: c, color: colorOk ? it.color : null, talle: talleOk ? it.talle : null, raw: String(raw).trim() };
+      }).catch(function (err) {
+        if (err.status === 404) return probar();
+        return { ok: false, msg: 'No se pudo consultar el producto. Revisá la conexión.' };
+      });
+    }
+    return Promise.resolve().then(probar);
+  }
+
+  function codigoLeido(raw) {
+    detenerCamara();
+    $('scan').classList.add('leyendo');
+    if (navigator.vibrate) navigator.vibrate(60);
+    scanMensaje('Leído: ' + String(raw).trim() + '. Buscando…');
+    procesarCodigo(raw).then(function (r) {
+      if (!scan.activo) return;
+      if (!r.ok) { $('scan').classList.remove('leyendo'); scanMensaje(r.msg, true); return; }
+      cerrarEscaner();
+      estado.escaneo = { codigo: r.codigo, color: r.color, talle: r.talle, raw: r.raw };
+      $('q').value = r.codigo;
+      estado.q = r.codigo;
+      $('btnLimpiar').hidden = false;
+      estado.resultados = null;
+      irADetalle(r.codigo);
+    });
+  }
+
+  function leerFoto(archivo) {
+    if (!archivo) return;
+    scan.activo = true;
+    detenerCamara();
+    scanMensaje('Leyendo la foto…');
+    obtenerDetector().then(function (d) {
+      return createImageBitmap(archivo).then(function (bmp) { return d.detect(bmp); });
+    }).then(function (codigos) {
+      var raw = elegirCodigo(codigos);
+      if (raw) codigoLeido(raw);
+      else scanMensaje('No encontramos un código de barras en la foto. Probá más cerca, derecho y con buena luz.', true);
+    }).catch(function () {
+      scanMensaje('No se pudo leer la foto. Probá de nuevo.', true);
+    });
+  }
+
+  // Al abrir el detalle de lo escaneado: si la etiqueta trae un color del producto, se abre la
+  // vista por color con ese color marcado (o se avisa que de ese color no hay en los locales).
+  function nombreColorCatalogo(codigo) {
+    var cs = (estado.catalogo && estado.catalogo.colores) || [];
+    for (var i = 0; i < cs.length; i++) if (cs[i].codigo === codigo) return cs[i].nombre;
+    return null;
+  }
+  function aplicarEscaneo(codigo, filas) {
+    var e = estado.escaneo;
+    estado.escaneo = null;
+    if (!e || e.codigo !== codigo) return;
+    var norm = function (x) { return String(x || '').trim().toUpperCase(); };
+    var info = { raw: e.raw, nombreColor: null, talle: e.talle || null, conStock: false, exacta: null };
+    if (e.color) {
+      var delColor = filas.filter(function (f) { return norm(f.color) === e.color; });
+      info.nombreColor = (delColor[0] && (delColor[0].nombre_color || delColor[0].color)) || nombreColorCatalogo(e.color) || e.color;
+      info.conStock = delColor.some(function (f) { return Number(f.cantidad_stock) > 0; });
+      if (info.conStock) { estado.vistaDetalle = 'color'; estado.colorDetalle = delColor[0].nombre_color || delColor[0].color; }
+      if (e.talle) {
+        // Stock de la variante exacta de la etiqueta (color + talle) en cada local.
+        info.exacta = [];
+        estado.sucursales.forEach(function (s) {
+          var n = delColor.filter(function (f) { return f.centro === s.centro && norm(f.talle) === e.talle; })
+            .reduce(function (a, f) { return a + Math.max(0, Number(f.cantidad_stock) || 0); }, 0);
+          if (n > 0) info.exacta.push({ nombre: partesSucursal(s.nombre).nombre, n: n });
+        });
+      }
+    }
+    estado.detalle.escaneo = info;
+  }
+
   // ── Eventos ──────────────────────────────────────────────────────────────────
   function iniciar() {
     var q = $('q');
@@ -661,7 +904,27 @@
       renderSheet();
     });
     $('sheetBuscar').addEventListener('input', function (e) { alEscribirEnSheet(e.target.value.trim()); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('sheet').hidden) cerrarSheet(); });
+    $('btnEscanear').addEventListener('click', abrirEscaner);
+    $('btnCerrarScan').addEventListener('click', cerrarEscaner);
+    $('btnReintentarScan').addEventListener('click', abrirEscaner);
+    $('scanFoto').addEventListener('change', function (e) { leerFoto(e.target.files && e.target.files[0]); e.target.value = ''; });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (!$('scan').hidden) cerrarEscaner(); else if (!$('sheet').hidden) cerrarSheet();
+    });
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      // Solo desarrollo: probar la interpretacion y la lectura sin camara.
+      window.cromaStockDev = {
+        interpretarEtiqueta: interpretarEtiqueta,
+        procesarCodigo: procesarCodigo,
+        codigoLeido: function (raw) { scan.activo = true; $('scan').hidden = false; codigoLeido(raw); },
+        leerImagen: function (url) {
+          return obtenerDetector().then(function (d) {
+            return fetch(url).then(function (r) { return r.blob(); }).then(createImageBitmap).then(function (b) { return d.detect(b); });
+          });
+        },
+      };
+    }
     window.addEventListener('popstate', rutear);
     window.addEventListener('hashchange', rutear);
 

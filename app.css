@@ -28,11 +28,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .brand-name span{color:var(--accent)}
 .back{display:flex;align-items:center;gap:4px;color:#cfcfc8;font-size:14px;padding:4px 0;margin:-2px 0 8px -4px}
 .search{position:relative;margin-top:12px}
-.search input{width:100%;font:inherit;font-size:16px;padding:13px 44px 13px 42px;border-radius:12px;border:0;background:#fff;color:var(--black);-webkit-appearance:none;appearance:none}
+.search input{width:100%;font:inherit;font-size:16px;padding:13px 84px 13px 42px;border-radius:12px;border:0;background:#fff;color:var(--black);-webkit-appearance:none;appearance:none}
 .search input::-webkit-search-cancel-button{display:none}
 .search input:focus{outline:3px solid rgba(232,37,26,.55);outline-offset:0}
 .search-ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--g400);pointer-events:none}
-.search-clr{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;background:var(--g100);display:grid;place-items:center;color:var(--g600)}
+.search-clr{position:absolute;right:50px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:50%;background:var(--g100);display:grid;place-items:center;color:var(--g600)}
 body.en-detalle .search{display:none}
 
 /* ── Chips ── */
@@ -154,3 +154,21 @@ body.sheet-abierta{overflow:hidden}
   .list,.sucs{padding-left:0;padding-right:0}
   #vista{max-width:640px;margin:0 auto}
 }
+
+/* ── Escáner de etiquetas ── */
+.search-scan{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:10px;background:var(--black);color:#fff;display:grid;place-items:center}
+.scan{position:fixed;inset:0;z-index:60;background:#000;color:#fff;overflow:hidden}
+.scan video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.scan-marco{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:min(82vw,420px);height:min(34vw,170px);border-radius:16px;box-shadow:0 0 0 100vmax rgba(0,0,0,.55);border:2px solid rgba(255,255,255,.9)}
+.scan-marco span{position:absolute;left:8%;right:8%;top:50%;height:2px;background:var(--accent);box-shadow:0 0 12px var(--accent);animation:barre 1.6s ease-in-out infinite alternate}
+@keyframes barre{from{transform:translateY(-34px)}to{transform:translateY(34px)}}
+.scan.leyendo .scan-marco span{animation:none;background:#2ecc71;box-shadow:0 0 12px #2ecc71}
+.scan-top{position:absolute;top:0;left:0;right:0;padding:calc(12px + env(safe-area-inset-top)) 14px 0;display:flex;justify-content:flex-end}
+.scan-cerrar{width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center}
+.scan-pie{position:absolute;left:0;right:0;bottom:0;padding:18px 20px calc(22px + env(safe-area-inset-bottom));text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
+.scan-pie p{font-size:15px;line-height:1.4;max-width:420px;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.scan-acciones .btn{flex:none;padding:12px 22px;color:var(--black)}
+.scan-foto{font-size:13px;color:#ddd;text-decoration:underline;cursor:pointer;padding:6px}
+.scan-foto input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.aviso.escaneo{background:#E1F5EE;color:#0b4f3d}
+.mat tr.marcada td{background:#E1F5EE}

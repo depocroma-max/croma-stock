@@ -19,7 +19,7 @@ const OPERATIVAS = [
   { centro: '0014', nombre: '14 ROCA' },
 ];
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 
 const sinTildes = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 
@@ -102,6 +102,13 @@ async function proxy(req, res, rutaApi) {
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) return proxy(req, res, url.pathname.slice(4) + url.search);
+  // Fotos de prueba del escaner (dev/pruebas, fuera de git): /__pruebas/<archivo>
+  if (url.pathname.startsWith('/__pruebas/')) {
+    const dir = path.join(__dirname, 'pruebas');
+    const f = path.normalize(path.join(dir, decodeURIComponent(url.pathname.slice(11))));
+    if (!f.startsWith(dir)) { res.writeHead(403); return res.end(); }
+    return fs.readFile(f, (err, buf) => { if (err) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Cache-Control': 'no-store' }); res.end(buf); });
+  }
   let ruta = decodeURIComponent(url.pathname);
   if (ruta === '/') ruta = '/index.html';
   const archivo = path.normalize(path.join(RAIZ, ruta));
