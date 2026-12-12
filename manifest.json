@@ -1,0 +1,15 @@
+{
+  "name": "Croma Stock",
+  "short_name": "Stock",
+  "description": "Consulta de stock de los locales Croma",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "tridente_solo.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "tridente_solo.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
