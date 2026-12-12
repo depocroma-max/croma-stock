@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261212b">
+<link rel="stylesheet" href="app.css?v=20261212d">
 </head>
 <body>
 <header class="top" id="top">
@@ -72,6 +72,10 @@
   <video id="scanVideo" playsinline muted autoplay></video>
   <div class="scan-marco" aria-hidden="true"><span></span></div>
   <div class="scan-top">
+    <button type="button" class="scan-camara" id="btnCambiarCamara" hidden aria-label="Cambiar de cámara">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3l2-3h8l2 3h3v13H3z"/><path d="M9 13a3 3 0 0 1 5-2.2M15 13a3 3 0 0 1-5 2.2"/><path d="M14 9v2h-2M10 17v-2h2"/></svg>
+      <span id="camaraNombre">Cámara 1</span>
+    </button>
     <button type="button" class="scan-cerrar" id="btnCerrarScan" aria-label="Cerrar cámara">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
@@ -88,6 +92,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261212b"></script>
+<script src="app.js?v=20261212d"></script>
 </body>
 </html>

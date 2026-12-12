@@ -694,6 +694,86 @@
     $('scanAcciones').hidden = !conReintento;
   }
 
+  // Android con varias camaras traseras (ej. Samsung A55): pedir "la trasera" a veces entrega
+  // el gran angular o el macro, que no enfocan una etiqueta de cerca. Se elige la principal
+  // (la de numero mas bajo, "camera2 0, facing back"), se pide enfoque continuo y algo de
+  // zoom (para leer desde ~20 cm, donde la camara principal si enfoca), se puede tocar la
+  // pantalla para enfocar y cambiar de camara a mano (queda guardada en el telefono).
+  var CLAVE_CAMARA = 'cromaStock.camara.v1';
+  function leerCamaraGuardada() { try { return localStorage.getItem(CLAVE_CAMARA); } catch (e) { return null; } }
+  function guardarCamara(id) { try { if (id) localStorage.setItem(CLAVE_CAMARA, id); else localStorage.removeItem(CLAVE_CAMARA); } catch (e) {} }
+  function pedirCamara(deviceId) {
+    var video = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } };
+    video.width = { ideal: 1920 };
+    video.height = { ideal: 1080 };
+    return navigator.mediaDevices.getUserMedia({ video: video, audio: false });
+  }
+  function numeroCamara(d) { var m = /camera2?\s*(\d+)/i.exec(d.label || ''); return m ? Number(m[1]) : 99; }
+  function camarasTraseras() {
+    if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve([]);
+    return navigator.mediaDevices.enumerateDevices().then(function (ds) {
+      var vids = ds.filter(function (d) { return d.kind === 'videoinput'; });
+      var tras = vids.filter(function (d) { return /back|rear|trasera|posterior|environment/i.test(d.label); });
+      if (!tras.length) tras = vids.filter(function (d) { return !/front|frontal|delantera|user/i.test(d.label); });
+      return tras.map(function (d, i) { return { d: d, i: i }; })
+        .sort(function (a, b) { return (numeroCamara(a.d) - numeroCamara(b.d)) || (a.i - b.i); })
+        .map(function (x) { return x.d; });
+    }).catch(function () { return []; });
+  }
+  function idDeStream(stream) {
+    var t = stream.getVideoTracks()[0];
+    return (t && t.getSettings && t.getSettings().deviceId) || null;
+  }
+  function pararStream(stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
+  function ajustarCamara(stream) {
+    var t = stream.getVideoTracks()[0];
+    scan.track = t || null;
+    scan.cap = (t && t.getCapabilities) ? (t.getCapabilities() || {}) : {};
+    var sets = [];
+    if (scan.cap.focusMode && scan.cap.focusMode.indexOf('continuous') >= 0) sets.push({ focusMode: 'continuous' });
+    if (scan.cap.zoom && scan.cap.zoom.max >= 1.5) sets.push({ zoom: Math.min(scan.cap.zoom.max, Math.max(scan.cap.zoom.min || 1, 1.6)) });
+    if (t && sets.length) t.applyConstraints({ advanced: sets }).catch(function () {});
+  }
+  function mostrarBotonCamara() {
+    var lista = scan.camaras || [], b = $('btnCambiarCamara');
+    b.hidden = lista.length < 2;
+    if (lista.length < 2) return;
+    var actual = scan.stream ? idDeStream(scan.stream) : null;
+    var i = lista.findIndex(function (d) { return d.deviceId === actual; });
+    $('camaraNombre').textContent = 'Cámara ' + (i >= 0 ? i + 1 : 1) + ' de ' + lista.length;
+  }
+  function cambiarCamara() {
+    var lista = scan.camaras || [];
+    if (lista.length < 2) return;
+    var actual = scan.stream ? idDeStream(scan.stream) : null;
+    var i = lista.findIndex(function (d) { return d.deviceId === actual; });
+    guardarCamara(lista[(i + 1) % lista.length].deviceId);
+    detenerCamara();
+    abrirEscaner();
+  }
+  function enfocarEn(e) {
+    if (!scan.track || (e.target.closest && e.target.closest('button,label,input'))) return;
+    var anillo = document.createElement('div');
+    anillo.className = 'scan-foco';
+    anillo.style.left = e.clientX + 'px';
+    anillo.style.top = e.clientY + 'px';
+    $('scan').appendChild(anillo);
+    setTimeout(function () { anillo.remove(); }, 800);
+    var cap = scan.cap || {}, modos = cap.focusMode || [], sets = [];
+    if (cap.pointsOfInterest) {
+      var r = $('scanVideo').getBoundingClientRect();
+      sets.push({ pointsOfInterest: [{ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }] });
+    }
+    if (modos.indexOf('single-shot') >= 0) sets.push({ focusMode: 'single-shot' });
+    else if (modos.indexOf('continuous') >= 0) sets.push({ focusMode: 'continuous' });
+    if (!sets.length) return;
+    var track = scan.track;
+    track.applyConstraints({ advanced: sets }).catch(function () {});
+    if (modos.indexOf('single-shot') >= 0 && modos.indexOf('continuous') >= 0) {
+      setTimeout(function () { if (scan.track === track) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {}); }, 2500);
+    }
+  }
+
   function abrirEscaner() {
     $('scan').hidden = false;
     $('scan').classList.remove('leyendo');
@@ -708,16 +788,41 @@
       scanMensaje('La cámara solo funciona entrando por https://stock.croma-app.com.ar. Mientras, podés usar una foto.', false);
       return;
     }
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    var guardada = leerCamaraGuardada();
+    pedirCamara(guardada)
+      .catch(function (err) {
+        // La camara guardada ya no existe (otro telefono, permisos reseteados): volver a la automatica.
+        if (guardada && err && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError' || err.name === 'NotReadableError')) {
+          guardarCamara(null); guardada = null;
+          return pedirCamara(null);
+        }
+        throw err;
+      })
       .then(function (stream) {
-        if (!scan.activo) { stream.getTracks().forEach(function (t) { t.stop(); }); return null; }
+        if (!scan.activo) { pararStream(stream); return null; }
+        // Con el permiso dado ya se ven los nombres de las camaras: elegir la principal.
+        return camarasTraseras().then(function (lista) {
+          scan.camaras = lista;
+          var principal = lista[0], actual = idDeStream(stream);
+          if (!guardada && principal && numeroCamara(principal) < 99 && actual && principal.deviceId !== actual) {
+            pararStream(stream);
+            return pedirCamara(principal.deviceId).catch(function () { return pedirCamara(null); });
+          }
+          return stream;
+        });
+      })
+      .then(function (stream) {
+        if (!stream) return null;
+        if (!scan.activo) { pararStream(stream); return null; }
         scan.stream = stream;
+        ajustarCamara(stream);
+        mostrarBotonCamara();
         var v = $('scanVideo');
         v.srcObject = stream;
         return Promise.resolve(v.play()).catch(function () {}).then(function () { return detP; });
       })
       .then(function () {
-        if (scan.activo && scan.stream) { scanMensaje('Apuntá al código de barras de la etiqueta de Croma'); bucleEscaneo(); }
+        if (scan.activo && scan.stream) { scanMensaje('Apuntá al código de barras de la etiqueta. Si se ve borroso, alejá un poco el celular o tocá la pantalla.'); bucleEscaneo(); }
       })
       .catch(function (err) {
         var n = err && err.name;
@@ -732,6 +837,7 @@
     clearTimeout(scan.timer);
     if (scan.stream) scan.stream.getTracks().forEach(function (t) { t.stop(); });
     scan.stream = null;
+    scan.track = null;
     $('scanVideo').srcObject = null;
   }
   function cerrarEscaner() {
@@ -907,6 +1013,8 @@
     $('btnEscanear').addEventListener('click', abrirEscaner);
     $('btnCerrarScan').addEventListener('click', cerrarEscaner);
     $('btnReintentarScan').addEventListener('click', abrirEscaner);
+    $('btnCambiarCamara').addEventListener('click', cambiarCamara);
+    $('scan').addEventListener('click', enfocarEn);
     $('scanFoto').addEventListener('change', function (e) { leerFoto(e.target.files && e.target.files[0]); e.target.value = ''; });
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;

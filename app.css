@@ -163,7 +163,11 @@ body.sheet-abierta{overflow:hidden}
 .scan-marco span{position:absolute;left:8%;right:8%;top:50%;height:2px;background:var(--accent);box-shadow:0 0 12px var(--accent);animation:barre 1.6s ease-in-out infinite alternate}
 @keyframes barre{from{transform:translateY(-34px)}to{transform:translateY(34px)}}
 .scan.leyendo .scan-marco span{animation:none;background:#2ecc71;box-shadow:0 0 12px #2ecc71}
-.scan-top{position:absolute;top:0;left:0;right:0;padding:calc(12px + env(safe-area-inset-top)) 14px 0;display:flex;justify-content:flex-end}
+.scan-top{position:absolute;top:0;left:0;right:0;padding:calc(12px + env(safe-area-inset-top)) 14px 0;display:flex;justify-content:flex-end;align-items:center;gap:10px}
+.scan-camara{margin-right:auto;height:44px;padding:0 14px;border-radius:22px;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
+.scan-camara[hidden]{display:none}
+.scan-foco{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid #fff;border-radius:50%;pointer-events:none;animation:foco .7s ease-out forwards}
+@keyframes foco{from{transform:scale(1.4);opacity:1}to{transform:scale(1);opacity:0}}
 .scan-cerrar{width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center}
 .scan-pie{position:absolute;left:0;right:0;bottom:0;padding:18px 20px calc(22px + env(safe-area-inset-bottom));text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
 .scan-pie p{font-size:15px;line-height:1.4;max-width:420px;text-shadow:0 1px 3px rgba(0,0,0,.6)}
